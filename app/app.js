@@ -772,7 +772,24 @@
     browseView = views[view] || home;
     browseView();
   };
+  let rowColumn = null;
+  document.addEventListener('mouseover', event => {
+    const target = event.target.closest && event.target.closest('button,input,select,summary,a[href],[tabindex]:not([tabindex="-1"])');
+    if (target && target !== document.activeElement && !target.disabled && (app.contains(target) || nav.contains(target)) && !document.activeElement.matches('input,select')) { rowColumn = null; target.focus({ preventScroll: true }); }
+  });
   document.addEventListener('keydown', event => {
+    const colour = SplayFocus.colourView(event.keyCode), media = SplayFocus.mediaAction(event.keyCode), player = $('#player');
+    if (colour && auth) {
+      const button = $(`button[data-v="${colour}"]`, nav);
+      if (button) { button.click(); event.preventDefault(); return; }
+    }
+    if (media && player) {
+      if (media === 'play') player.play(); else if (media === 'pause') player.pause();
+      else if (media === 'forward' || media === 'rewind') { if (Number.isFinite(player.duration)) player.currentTime = Math.max(0, Math.min(player.duration, player.currentTime + (media === 'forward' ? 30 : -30))); }
+      else if (media === 'stop') { const back = $('.back', app); if (back) back.click(); }
+      event.preventDefault();
+      return;
+    }
     if (event.keyCode === 461 || event.key === 'Escape' || (event.key === 'Backspace' && !document.activeElement.matches('input,textarea'))) {
       const back = $('.back', app) || $('#back', app) || $('#cancel-next', app);
       if (back) back.click();
@@ -800,6 +817,31 @@
       return;
     }
     if (document.activeElement.matches('select,textarea,input:not([type="checkbox"]),video')) return;
+    const active = document.activeElement, row = active.classList.contains('card') && active.parentElement.classList.contains('cards') ? active.parentElement : null;
+    if (row) {
+      const siblings = Array.from(row.children).filter(child => child.classList.contains('card'));
+      const column = siblings.indexOf(active);
+      let target = null;
+      if (direction === 'left' || direction === 'right') {
+        const next = SplayFocus.stepInRow(column, siblings.length, direction);
+        target = next < 0 ? null : siblings[next];
+        if (!target) { event.preventDefault(); return; }
+        rowColumn = next;
+      } else {
+        const rowList = $$('.cards', app).filter(item => item.querySelector('.card'));
+        const nextRow = SplayFocus.adjacentRow(rowList.indexOf(row), rowList.length, direction);
+        if (nextRow >= 0) {
+          const cardsInRow = Array.from(rowList[nextRow].children).filter(child => child.classList.contains('card'));
+          target = cardsInRow[SplayFocus.columnIn(rowColumn === null ? column : rowColumn, cardsInRow.length)];
+        }
+      }
+      if (target) {
+        event.preventDefault();
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: 'center', inline: 'center' });
+        return;
+      }
+    } else rowColumn = null;
     const current = document.activeElement.getBoundingClientRect();
     const currentX = current.left + current.width / 2, currentY = current.top + current.height / 2;
     const selector = 'button:not([disabled]),input[type="checkbox"]:not([disabled]),select:not([disabled]),summary,a[href],[tabindex]:not([tabindex="-1"])';
