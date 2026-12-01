@@ -1,0 +1,15 @@
+'use strict';
+const assert = require('node:assert/strict');
+const focus = require('../app/focus.js');
+assert.equal(focus.stepInRow(0, 5, 'left'), -1);
+assert.equal(focus.stepInRow(4, 5, 'right'), -1);
+assert.equal(focus.stepInRow(2, 5, 'right'), 3);
+assert.equal(focus.adjacentRow(0, 3, 'up'), -1);
+assert.equal(focus.adjacentRow(2, 3, 'down'), -1);
+assert.equal(focus.adjacentRow(1, 3, 'down'), 2);
+assert.equal(focus.columnIn(7, 3), 2);
+assert.equal(focus.columnIn(1, 0), -1);
+assert.equal(focus.colourView(403), 'search');
+assert.equal(focus.colourView(1), null);
+assert.equal(focus.mediaAction(19), 'pause');
+console.log('Focus tests passed');
