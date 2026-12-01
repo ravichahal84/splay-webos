@@ -78,7 +78,23 @@
   const savePrefs = value => localStorage.setItem('splay.preferences', JSON.stringify(value));
   const e = value => String(value || '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   const image = (meta, kind) => SplayApi.normalizeUrl(SplayApi.image(meta[kind] || (kind === 'poster' ? meta.poster || meta.imdb_id : meta.imdb_id), kind));
-  const show = html => { clearNextEpisodeCountdown(); app.innerHTML = html; setTimeout(() => { const first = $('.card,button,input,select', app) || $('button', nav); if (first) first.focus(); }, 50); };
+  let savedFocus = null, pendingFocus = null, inDetails = false;
+  const snapshotFocus = () => {
+    const el = document.activeElement;
+    if (!el || !el.classList.contains('card')) return null;
+    return { label: el.textContent.trim(), row: el.parentElement && el.parentElement.id, scrollY: window.scrollY };
+  };
+  const restoreFocus = () => {
+    if (!pendingFocus) return false;
+    const match = $$('.card', app).find(card => card.textContent.trim() === pendingFocus.label && (card.parentElement.id || '') === (pendingFocus.row || ''));
+    if (!match) return false;
+    match.focus({ preventScroll: true });
+    match.scrollIntoView({ block: 'center', inline: 'center' });
+    pendingFocus = null;
+    return true;
+  };
+  const goBack = () => { inDetails = false; pendingFocus = savedFocus; savedFocus = null; browseView(); };
+  const show = html => { clearNextEpisodeCountdown(); app.innerHTML = html; setTimeout(() => { if (restoreFocus()) return; const first = $('.card,button,input,select', app) || $('button', nav); if (first) first.focus(); }, 50); };
   const safe = async work => { try { $('#status').textContent = 'Loading…'; await work(); } catch (error) { app.insertAdjacentHTML('afterbegin', `<p class="error">${e(error.message)}</p>`); } finally { $('#status').textContent = ''; } };
   const typeFor = item => item.type === 'series' ? 'series' : 'movie';
   const directAddons = (type, id) => addons.filter(addon => SplayApi.supports(addon, 'stream', type, id));
@@ -119,6 +135,7 @@
       poster.src = image(meta, 'poster'); poster.alt = meta.name || ''; $('span', card).textContent = meta.name || meta.id;
       card.onclick = () => details(meta, false, meta.episodeId); box.append(card);
     });
+    restoreFocus();
   }
   function rows() {
     return addons.flatMap(addon => (addon.manifest.catalogs || []).filter(catalog => catalog.type && catalog.id && catalogVisible(addon, catalog)).slice(0, 3).map(catalog => ({ addon, catalog }))).slice(0, 10);
@@ -235,6 +252,8 @@
       ? Object.assign({}, item, { id: item.seriesId, name: item.seriesName || item.name, episodeId: episodeId || item.episodeId || item.id })
       : item;
     selected = target; selectedVideo = target;
+    if (!inDetails) { savedFocus = snapshotFocus(); inDetails = true; }
+    pendingFocus = null;
     show('<p>Loading title details…</p>');
     const meta = await SplayApi.meta(addons, typeFor(target), target.id).catch(() => null) || target;
     selected = Object.assign({}, target, meta);
@@ -244,7 +263,7 @@
   function renderDetails(playImmediately, episodeId, restoreEpisodeFocus) {
     const meta = selected, backdrop = image(meta, 'background'), poster = image(meta, 'poster');
     show(`<section class="detail" style="--backdrop:url('${e(backdrop)}')"><img src="${e(poster)}" alt=""><div><button class="back">← Back</button> <button class="quiet" id="favorite">${isFavorite(meta) ? 'Remove from favorites' : 'Add to favorites'}</button>${meta.logo ? `<img class="detail-logo" src="${e(meta.logo)}" alt="${e(meta.name)}">` : ''}<div class="detail-actions"><button id="best">Play best source</button> <button class="quiet" id="sources">Choose source</button></div><h1>${e(meta.name)}</h1><p>${e([meta.year, (meta.genres || []).join(', '), meta.imdbRating && 'IMDb ' + meta.imdbRating].filter(Boolean).join(' · '))}</p><p>${e(meta.description || 'No description provided.')}</p><div id="episodes"></div></div></section>`);
-    $('.back').onclick = browseView;
+    $('.back').onclick = goBack;
     $('#favorite').onclick = () => {
       toggleFavorite(meta);
       $('#favorite').textContent = isFavorite(meta) ? 'Remove from favorites' : 'Add to favorites';
@@ -748,6 +767,7 @@
   nav.onclick = event => {
     const view = event.target.dataset.v;
     if (!view) return;
+    inDetails = false; savedFocus = pendingFocus = null;
     const views = { home, search, library: libraryView, favorites: favoriteView, addons: addonView, health: healthView, settings };
     browseView = views[view] || home;
     browseView();
@@ -757,8 +777,9 @@
       const back = $('.back', app) || $('#back', app) || $('#cancel-next', app);
       if (back) back.click();
       else if (auth) {
-        browseView = home;
-        home();
+        const firstNav = $('button', nav);
+        if (nav.contains(document.activeElement) || !firstNav) return;
+        firstNav.focus();
       }
       else link();
       event.preventDefault();
