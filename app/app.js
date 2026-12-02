@@ -362,7 +362,10 @@
     if (playImmediately) streams(selectedVideo, true);
   }
   function $$(selector, root = document) { return [...root.querySelectorAll(selector)]; }
-  const MIN_SOURCE_SECONDS = 300, MIN_START_WAIT_MS = 25000;
+  const prefKey = kind => `splay.${kind}Pref:${selected && selected.id}`;
+  const readPref = kind => { try { return JSON.parse(localStorage.getItem(prefKey(kind)) || 'null'); } catch (_) { return null; } };
+  const writePref = (kind, value) => localStorage.setItem(prefKey(kind), JSON.stringify(value));
+  const MIN_SOURCE_SECONDS = 300, MIN_START_WAIT_MS = 25000, MIN_STALL_MS = 20000;
   const stageOf = player => player.closest('.player-stage');
   const isFullscreen = () => !!$('.player-stage.player-full', app);
   const setFullscreen = (player, on) => {
@@ -406,6 +409,7 @@
     player.addEventListener('loadedmetadata', update);
     overlay.addEventListener('focusin', () => player.showOverlay());
     const stage = stageOf(player), panel = $('#player-panel');
+    setupEpisodeSwitcher(player);
     const closePanel = () => { panel.classList.add('hidden'); const icon = $('#player-icons .icon.active'); $$('#player-icons .icon').forEach(item => item.classList.remove('active')); if (icon) icon.focus(); player.showOverlay(); };
     stage.closePanel = closePanel;
     $$('#player-icons [data-panel]').forEach(button => {
@@ -423,6 +427,38 @@
     player.onclick = () => { if (player.paused) player.play(); else player.pause(); };
     player.showOverlay();
     setFullscreen(player, true);
+  }
+  function setupEpisodeSwitcher(player) {
+    if (typeFor(selectedVideo) !== 'series' || !Array.isArray(selected && selected.videos)) return;
+    const episodes = SplayApi.orderEpisodes(selected.videos), currentIndex = episodes.findIndex(item => item.id === selectedVideo.id);
+    if (currentIndex < 0) return;
+    const play = episode => { saveProgress(selectedVideo.id, player.currentTime); selectedVideo = asEpisode(episode, selected); streams(selectedVideo, true, true); };
+    const label = episode => [episode.season && 'S' + String(episode.season).padStart(2, '0'), episode.episode && 'E' + String(episode.episode).padStart(2, '0'), episode.title || episode.name].filter(Boolean).join(' · ') || episode.id;
+    const icons = $('#player-icons'), panel = $('#player-panel');
+    const add = (text, caption, handler, attributes) => { const button = document.createElement('button'); button.type = 'button'; button.className = 'icon'; button.innerHTML = `${text}<small>${caption}</small>`; Object.assign(button.dataset, attributes || {}); button.onclick = handler; icons.insertBefore(button, $('#player-fs-btn')); };
+    if (episodes[currentIndex - 1]) add('⏮', 'Previous', () => play(episodes[currentIndex - 1]));
+    if (episodes[currentIndex + 1]) add('⏭', 'Next', () => play(episodes[currentIndex + 1]));
+    add('☰', 'Episodes', function () {
+      $$('[data-section]', panel).forEach(section => section.classList.toggle('hidden', section.dataset.section !== 'episodes'));
+      $$('#player-icons .icon').forEach(item => item.classList.toggle('active', item === this));
+      panel.classList.remove('hidden');
+      const current = $('[data-section="episodes"] .selected, [data-section="episodes"] button', panel); if (current) current.focus();
+      player.showOverlay();
+    });
+    const section = document.createElement('section');
+    section.dataset.section = 'episodes';
+    section.className = 'hidden';
+    section.innerHTML = '<h2>Episodes</h2><div class="panel-buttons"></div>';
+    const list = $('.panel-buttons', section);
+    episodes.filter(item => (Number(item.season) || 0) === (Number(episodes[currentIndex].season) || 0)).forEach(episode => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = episode.id === selectedVideo.id ? 'selected' : 'quiet';
+      button.textContent = label(episode);
+      button.onclick = () => { if (episode.id !== selectedVideo.id) play(episode); else $('#player-panel').classList.add('hidden'); };
+      list.append(button);
+    });
+    panel.append(section);
   }
   function setupAudioTrackSelector(player) {
     const status = $('#audio-track-status'), select = $('#audio-track-select');
@@ -442,7 +478,8 @@
         status.textContent = 'No selectable audio tracks are exposed by this source or TV player.';
         return;
       }
-      let activeIndex = -1, englishIndex = -1;
+      let activeIndex = -1, englishIndex = -1, savedIndex = -1;
+      const savedAudio = readPref('audio');
       for (let index = 0; index < count; index += 1) {
         const track = tracks[index];
         const language = track.language || track.lang || '';
@@ -453,18 +490,20 @@
         select.append(option);
         if (track.enabled) activeIndex = index;
         if (englishIndex < 0 && SplayApi.audioLanguageCode(`${language} ${label}`) === 'eng') englishIndex = index;
+        if (savedIndex < 0 && savedAudio && (SplayApi.audioLanguageCode(`${language} ${label}`) || label) === savedAudio) savedIndex = index;
       }
       if (!defaultChecked) {
         defaultChecked = true;
-        if (englishIndex >= 0) {
+        const preferredIndex = savedIndex >= 0 ? savedIndex : englishIndex;
+        if (preferredIndex >= 0) {
           const previous = [];
           for (let index = 0; index < count; index += 1) previous.push(Boolean(tracks[index].enabled));
           try {
-            tracks[englishIndex].enabled = true;
-            for (let index = 0; index < count; index += 1) if (index !== englishIndex) tracks[index].enabled = false;
-            if (!tracks[englishIndex].enabled) throw Error('Audio track selection is not supported.');
-            activeIndex = englishIndex;
-            status.textContent = 'English audio selected automatically.';
+            tracks[preferredIndex].enabled = true;
+            for (let index = 0; index < count; index += 1) if (index !== preferredIndex) tracks[index].enabled = false;
+            if (!tracks[preferredIndex].enabled) throw Error('Audio track selection is not supported.');
+            activeIndex = preferredIndex;
+            status.textContent = savedIndex >= 0 ? 'Your last audio choice for this title was applied.' : 'English audio selected automatically.';
           } catch (_) {
             previous.forEach((enabled, index) => {
               try { tracks[index].enabled = enabled; } catch (_) { /* preserve playback if track switching is unsupported */ }
@@ -500,6 +539,8 @@
         tracks[chosenIndex].enabled = true;
         for (let index = 0; index < tracks.length; index += 1) if (index !== chosenIndex) tracks[index].enabled = false;
         if (!tracks[chosenIndex].enabled) throw Error('Audio track selection is not supported.');
+        const chosen = tracks[chosenIndex], chosenLabel = chosen.label || chosen.language || chosen.lang || '';
+        writePref('audio', SplayApi.audioLanguageCode(`${chosen.language || chosen.lang || ''} ${chosenLabel}`) || chosenLabel);
         status.textContent = `${select.options[chosenIndex].textContent} selected.`;
       } catch (_) {
         previous.forEach((enabled, index) => {
@@ -606,6 +647,7 @@
       $$('.subtitle-option', box).forEach(button => button.classList.remove('selected'));
       off.classList.add('selected');
       status.textContent = 'Subtitles off.';
+      writePref('subtitle', { off: true });
     };
     box.append(off);
     if (languages.length) {
@@ -660,6 +702,7 @@
         const language = subtitle.lang || subtitle.label || `Subtitle ${index + 1}`;
         const button = document.createElement('button');
         button.className = 'quiet subtitle-option subtitle-track';
+        button.dataset.lang = SplayApi.subtitleLanguage(subtitle);
         button.textContent = `${language} · ${subtitle.provider}`;
         button.onclick = async () => {
           if (!player.isConnected) return;
@@ -690,6 +733,7 @@
             tracks.push(track);
             track.track.mode = 'showing';
             status.textContent = `${language} subtitles selected.`;
+            writePref('subtitle', { lang: button.dataset.lang });
           } catch (error) {
             status.textContent = `Could not load ${language} subtitles: ${error.message}`;
           }
@@ -699,6 +743,9 @@
     }
     if (subtitles.length) {
       addSubtitleButtons(subtitles);
+      const savedSubtitle = readPref('subtitle');
+      const autoButton = savedSubtitle && savedSubtitle.lang ? $$('.subtitle-track', box).find(button => button.dataset.lang === savedSubtitle.lang) : null;
+      if (autoButton) setTimeout(() => autoButton.onclick && autoButton.onclick(), 0);
       status.textContent = `${subtitles.length} subtitle track${subtitles.length === 1 ? '' : 's'} available for your selected languages.${responses.some(result => result.failed) ? ' Some add-ons could not be reached.' : ''}`;
     } else {
       status.textContent = allSubtitles.length
@@ -707,6 +754,25 @@
         ? 'Subtitle lookup failed for all installed subtitle add-ons. Check your connection and add-on availability.'
         : 'No supported subtitles were returned by installed add-ons.';
     }
+  }
+  const deadUrls = new Set(), checkedUrls = new Set();
+  // Best-effort: hosts that block cross-origin reads give no answer and are treated as alive.
+  function precheckSources(queue, from) {
+    queue.slice(from, from + 3).forEach(stream => {
+      if (checkedUrls.has(stream.url) || typeof fetch !== 'function') return;
+      checkedUrls.add(stream.url);
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = setTimeout(() => controller && controller.abort(), 8000);
+      fetch(stream.url, { headers: { Range: 'bytes=0-0' }, signal: controller ? controller.signal : undefined })
+        .then(response => { if (response.status >= 400) deadUrls.add(stream.url); if (response.body && response.body.cancel) response.body.cancel(); })
+        .catch(() => {})
+        .then(() => clearTimeout(timer));
+    });
+  }
+  function nextLiveIndex(queue, from) {
+    let index = from;
+    while (index < queue.length - 1 && deadUrls.has(queue[index].url)) index += 1;
+    return index;
   }
   const sourceSignature = stream => stream.infoHash || [stream.name, stream.title || stream.filename, stream.provider].filter(Boolean).join('|');
   const rememberedSource = id => { try { return JSON.parse(localStorage.getItem('splay.lastSource:' + id) || 'null'); } catch (_) { return null; } };
@@ -760,10 +826,11 @@
     const hasNext = index + 1 < queue.length;
     const lastKey = 'splay.lastSource:' + id;
     const forgetIfRemembered = () => { if (rememberedSource(id) && sourceMatches(stream, rememberedSource(id))) localStorage.removeItem(lastKey); };
+    precheckSources(queue, index + 1);
     const skipSource = reason => {
       forgetIfRemembered();
       $('#playing').textContent = reason;
-      playQueue(queue, index + 1, 0);
+      playQueue(queue, nextLiveIndex(queue, index + 1), 0);
     };
     const stallTimer = setTimeout(() => {
       if (player.isConnected && player.readyState < 1 && hasNext) skipSource('Source did not respond in time. Trying the next one…');
@@ -783,6 +850,23 @@
       if (player.currentTime - lastSaved >= 10) { lastSaved = player.currentTime; saveProgress(id, player.currentTime); }
     };
     player.onpause = () => { if (player.currentTime > 0) saveProgress(id, player.currentTime); };
+    let stuckTimer = null;
+    const clearStuck = () => { clearTimeout(stuckTimer); stuckTimer = null; const state = $('#player-state'); if (state && state.dataset.buffering) { delete state.dataset.buffering; state.textContent = player.paused ? '❚❚' : '▶'; } };
+    player.addEventListener('waiting', () => {
+      if (stuckTimer || !(player.currentTime > 0)) return;
+      const state = $('#player-state'); if (state) { state.dataset.buffering = '1'; state.textContent = 'Buffering…'; }
+      if (player.showOverlay) player.showOverlay();
+      stuckTimer = setTimeout(() => {
+        stuckTimer = null;
+        if (!player.isConnected || !hasNext) return;
+        const position = player.currentTime;
+        saveProgress(id, position);
+        forgetIfRemembered();
+        $('#playing').textContent = 'Stream stalled. Switching to the next source…';
+        playQueue(queue, nextLiveIndex(queue, index + 1), position);
+      }, MIN_STALL_MS);
+    });
+    ['playing', 'canplay', 'seeked'].forEach(name => player.addEventListener(name, clearStuck));
     loadSubtitles(selectedVideo, player);
     player.onended = () => {
       saveProgress(id, 0);
@@ -796,7 +880,7 @@
       if (position > 0) saveProgress(id, position);
       if (index + 1 < queue.length) {
         $('#playing').textContent = 'That format failed. Trying the next compatible source…';
-        playQueue(queue, index + 1, position);
+        playQueue(queue, nextLiveIndex(queue, index + 1), position);
         return;
       }
       const errors = { 1: 'Playback was interrupted.', 2: 'The network could not load this stream.', 3: 'The TV could not decode this stream format.', 4: 'This stream format is not supported by the TV.' };
