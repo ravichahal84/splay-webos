@@ -817,7 +817,7 @@
     }
     const stream = queue[index], label = streamLabel(stream);
     addToHistory(selectedVideo, selected);
-    show(`<button class="back">← Back</button><h1>${e(selectedVideo.name || selected.name)}</h1><p id="playing">Starting ${e(label)}…</p><div class="player-layout"><div class="player-main"><div class="player-stage"><video id="player" tabindex="0" autoplay src="${e(stream.url)}">This stream is not supported by the TV.</video><div id="player-overlay" class="player-overlay"><div id="player-state" class="player-state">❚❚</div><div class="player-bar"><span id="player-time">0:00</span><i class="progress"><b id="player-fill"></b></i><span id="player-total">0:00</span></div><div id="player-icons" class="player-icons"><button type="button" class="icon" data-panel="subtitles">CC<small>Subtitles</small></button><button type="button" class="icon" data-panel="audio">♪<small>Audio</small></button><button type="button" class="icon" data-panel="sources">⇆<small>Sources</small></button><button type="button" class="icon" id="player-fs-btn">⛶<small>Full screen</small></button></div><p>OK play/pause · ◀ ▶ seek · ▲ full screen · ▼ controls</p></div><div id="player-panel" class="player-panel hidden"><section data-section="audio" class="subtitle-controls audio-controls"><h2>Audio language</h2><p id="audio-track-status">Checking audio tracks…</p><select id="audio-track-select" class="hidden" aria-label="Audio language"></select><div id="audio-buttons" class="panel-buttons"></div></section><section data-section="subtitles" class="subtitle-controls"><h2>Subtitles</h2><p id="subtitle-status">Looking for subtitles…</p><div id="subtitle-options" class="subtitle-options"></div></section><section data-section="sources"><h2>Sources</h2><div id="player-actions" class="panel-buttons"></div></section></div></div></div></div>`);
+    show(`<button class="back">← Back</button><h1>${e(selectedVideo.name || selected.name)}</h1><p id="playing">Starting ${e(label)}…</p><div class="player-layout"><div class="player-main"><div class="player-stage"><video id="player" tabindex="0" autoplay src="${e(stream.url)}">This stream is not supported by the TV.</video><div id="player-overlay" class="player-overlay"><div id="player-state" class="player-state">❚❚</div><div class="player-bar"><span id="player-time">0:00</span><i class="progress"><b id="player-fill"></b></i><span id="player-total">0:00</span><span id="player-quality" class="quality-badge hidden"></span></div><div id="player-icons" class="player-icons"><button type="button" class="icon" data-panel="subtitles">CC<small>Subtitles</small></button><button type="button" class="icon" data-panel="audio">♪<small>Audio</small></button><button type="button" class="icon" data-panel="sources">⇆<small>Sources</small></button><button type="button" class="icon" id="player-fs-btn">⛶<small>Full screen</small></button></div><p>OK play/pause · ◀ ▶ seek · ▲ full screen · ▼ controls</p></div><div id="player-panel" class="player-panel hidden"><section data-section="audio" class="subtitle-controls audio-controls"><h2>Audio language</h2><p id="audio-track-status">Checking audio tracks…</p><select id="audio-track-select" class="hidden" aria-label="Audio language"></select><div id="audio-buttons" class="panel-buttons"></div></section><section data-section="subtitles" class="subtitle-controls"><h2>Subtitles</h2><p id="subtitle-status">Looking for subtitles…</p><div id="subtitle-options" class="subtitle-options"></div></section><section data-section="sources"><h2>Sources</h2><div id="player-actions" class="panel-buttons"></div></section></div></div></div></div>`);
     $('.back').onclick = () => streams(selectedVideo, false);
     const player = $('#player');
     let lastSaved = 0;
@@ -840,6 +840,14 @@
       if (hasNext && Number.isFinite(player.duration) && player.duration < MIN_SOURCE_SECONDS) {
         skipSource('Source is under 5 minutes (likely removed or a placeholder). Trying the next one…');
         return;
+      }
+      const badge = $('#player-quality');
+      if (badge) {
+        const height = player.videoHeight || 0, tags = [height >= 2000 ? '4K' : height >= 1000 ? '1080p' : height >= 700 ? '720p' : height ? 'SD' : ''];
+        if (/hdr|dolby.?vision|\bdv\b/i.test(label)) tags.push('HDR');
+        if (/hevc|x265|h\.?265/i.test(label)) tags.push('HEVC');
+        badge.textContent = tags.filter(Boolean).join(' · ');
+        badge.classList.toggle('hidden', !badge.textContent);
       }
       localStorage.setItem(lastKey, JSON.stringify({ url: stream.url, sig: sourceSignature(stream) }));
       if (startAt > 0 && startAt < player.duration - 15) player.currentTime = startAt;
