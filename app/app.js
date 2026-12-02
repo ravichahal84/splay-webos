@@ -102,7 +102,7 @@
     return true;
   };
   const goBack = () => { inDetails = false; pendingFocus = savedFocus; savedFocus = null; browseView(); };
-  const show = html => { clearNextEpisodeCountdown(); app.innerHTML = html; setTimeout(() => { if (restoreFocus()) return; const first = $('.card,button,input,select', app) || $('button', nav); if (first) first.focus(); }, 50); };
+  const show = html => { clearNextEpisodeCountdown(); document.body.classList.remove('player-fullscreen'); app.innerHTML = html; setTimeout(() => { if (restoreFocus()) return; const first = $('.card,button,input,select', app) || $('button', nav); if (first) first.focus(); }, 50); };
   const safe = async work => { try { $('#status').textContent = 'Loading…'; await work(); } catch (error) { app.insertAdjacentHTML('afterbegin', `<p class="error">${e(error.message)}</p>`); } finally { $('#status').textContent = ''; } };
   const typeFor = item => item.type === 'series' ? 'series' : 'movie';
   const directAddons = (type, id) => addons.filter(addon => SplayApi.supports(addon, 'stream', type, id));
@@ -362,6 +362,16 @@
     if (playImmediately) streams(selectedVideo, true);
   }
   function $$(selector, root = document) { return [...root.querySelectorAll(selector)]; }
+  const MIN_SOURCE_SECONDS = 300, MIN_START_WAIT_MS = 25000;
+  const stageOf = player => player.closest('.player-stage');
+  const isFullscreen = () => !!$('.player-stage.player-full', app);
+  const setFullscreen = (player, on) => {
+    const stage = stageOf(player); if (!stage) return;
+    stage.classList.toggle('player-full', on);
+    document.body.classList.toggle('player-fullscreen', on);
+    const hint = $('#player-fs-hint'); if (hint) hint.textContent = on ? '▲ exit full screen' : '▲ full screen';
+    if (player.showOverlay) player.showOverlay();
+  };
   let seekRepeat = 0, lastSeekAt = 0;
   function seekPlayer(player, direction) {
     if (!Number.isFinite(player.duration)) return;
@@ -395,6 +405,7 @@
     player.addEventListener('loadedmetadata', update);
     player.onclick = () => { if (player.paused) player.play(); else player.pause(); };
     player.showOverlay();
+    setFullscreen(player, true);
   }
   function setupAudioTrackSelector(player) {
     const status = $('#audio-track-status'), select = $('#audio-track-select');
@@ -704,13 +715,26 @@
     }
     const stream = queue[index], label = streamLabel(stream);
     addToHistory(selectedVideo, selected);
-    show(`<button class="back">← Back</button><h1>${e(selectedVideo.name || selected.name)}</h1><p id="playing">Starting ${e(label)}…</p><div class="player-layout"><div class="player-main"><div class="player-stage"><video id="player" tabindex="0" autoplay src="${e(stream.url)}">This stream is not supported by the TV.</video><div id="player-overlay" class="player-overlay"><div id="player-state" class="player-state">❚❚</div><div class="player-bar"><span id="player-time">0:00</span><i class="progress"><b id="player-fill"></b></i><span id="player-total">0:00</span></div><p>OK play/pause · ◀ ▶ seek (hold to go faster) · ▼ options</p></div></div></div><details class="player-options" open><summary>Audio, subtitles & episode controls</summary><section class="subtitle-controls audio-controls"><h2>Audio language</h2><p id="audio-track-status">Checking audio tracks…</p><select id="audio-track-select" aria-label="Audio language"></select></section><section class="subtitle-controls"><h2>Subtitles</h2><p id="subtitle-status">Looking for subtitles…</p><div id="subtitle-options" class="subtitle-options"></div></section><div id="player-actions"></div></details></div>`);
+    show(`<button class="back">← Back</button><h1>${e(selectedVideo.name || selected.name)}</h1><p id="playing">Starting ${e(label)}…</p><div class="player-layout"><div class="player-main"><div class="player-stage"><video id="player" tabindex="0" autoplay src="${e(stream.url)}">This stream is not supported by the TV.</video><div id="player-overlay" class="player-overlay"><div id="player-state" class="player-state">❚❚</div><div class="player-bar"><span id="player-time">0:00</span><i class="progress"><b id="player-fill"></b></i><span id="player-total">0:00</span></div><p>OK play/pause · ◀ ▶ seek (hold to go faster) · <span id="player-fs-hint">▲ exit full screen</span> · ▼ options</p></div></div></div><details class="player-options" open><summary>Audio, subtitles & episode controls</summary><section class="subtitle-controls audio-controls"><h2>Audio language</h2><p id="audio-track-status">Checking audio tracks…</p><select id="audio-track-select" aria-label="Audio language"></select></section><section class="subtitle-controls"><h2>Subtitles</h2><p id="subtitle-status">Looking for subtitles…</p><div id="subtitle-options" class="subtitle-options"></div></section><div id="player-actions"></div></details></div>`);
     $('.back').onclick = () => streams(selectedVideo, false);
     const player = $('#player');
     let lastSaved = 0;
     setupAudioTrackSelector(player);
     setupPlayerOverlay(player);
+    const hasNext = index + 1 < queue.length;
+    const skipSource = reason => {
+      $('#playing').textContent = reason;
+      playQueue(queue, index + 1, 0);
+    };
+    const stallTimer = setTimeout(() => {
+      if (player.isConnected && player.readyState < 1 && hasNext) skipSource('Source did not respond in time. Trying the next one…');
+    }, MIN_START_WAIT_MS);
     player.onloadedmetadata = () => {
+      clearTimeout(stallTimer);
+      if (hasNext && Number.isFinite(player.duration) && player.duration < MIN_SOURCE_SECONDS) {
+        skipSource('Source is under 5 minutes (likely removed or a placeholder). Trying the next one…');
+        return;
+      }
       if (startAt > 0 && startAt < player.duration - 15) player.currentTime = startAt;
     };
     let durationSaved = false;
@@ -881,7 +905,8 @@
     }
     if (event.keyCode === 461 || event.key === 'Escape' || (event.key === 'Backspace' && !document.activeElement.matches('input,textarea'))) {
       const back = $('.back', app) || $('#back', app) || $('#cancel-next', app);
-      if (back) back.click();
+      if (isFullscreen()) setFullscreen($('#player'), false);
+      else if (back) back.click();
       else if (auth) {
         const firstNav = $('button', nav);
         if (nav.contains(document.activeElement) || !firstNav) return;
@@ -902,7 +927,13 @@
       event.preventDefault();
       return;
     }
+    if (document.activeElement && document.activeElement.id === 'player' && direction === 'up') {
+      setFullscreen(document.activeElement, !isFullscreen());
+      event.preventDefault();
+      return;
+    }
     if (document.activeElement && document.activeElement.id === 'player' && direction === 'down') {
+      if (isFullscreen()) setFullscreen(document.activeElement, false);
       const options = $('.player-options select, .player-options summary', app);
       if (options) { options.focus(); event.preventDefault(); return; }
     }

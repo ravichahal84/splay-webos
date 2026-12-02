@@ -38,3 +38,6 @@ p{color:#cbd5e1;line-height:1.5}button,input,select{font:inherit;border-radius:1
 .osk-row{display:flex;gap:8px}.osk .key{min-width:64px;min-height:56px;padding:0 12px;font-size:22px;flex:0 0 auto}.osk-actions .key{flex:1 1 auto;min-width:120px}
 .key.quiet,.chip.quiet{background:#26354a;color:#fff}
 .cards> *{will-change:transform}.skeleton{will-change:background-position}@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.player-stage.player-full{position:fixed;inset:0;z-index:50;background:#000}
+.player-stage.player-full video{width:100vw;height:100vh;max-height:none;object-fit:contain}
+body.player-fullscreen header{display:none}
