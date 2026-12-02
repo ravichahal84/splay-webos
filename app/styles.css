@@ -48,3 +48,4 @@ body.player-fullscreen header{display:none}
 .player-panel{position:absolute;right:0;top:0;bottom:90px;width:min(440px,40%);padding:18px;overflow-y:auto;background:rgba(7,12,20,.92);z-index:2}
 .player-panel h2{margin:.2em 0 .4em;font-size:22px}.panel-buttons{display:flex;flex-direction:column;gap:8px}.panel-buttons button.selected{background:#72ddf7;color:#07101a}
 .player-panel .subtitle-options{display:flex;flex-direction:column;gap:8px}
+.quality-badge{margin-left:1rem;padding:.1rem .6rem;border-radius:.4rem;background:#fff3;font-weight:700;white-space:nowrap}
