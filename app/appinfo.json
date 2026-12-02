@@ -1,6 +1,6 @@
 {
   "id": "org.community.alder.webos",
-  "version": "0.2.18",
+  "version": "0.2.19",
   "vendor": "Splay",
   "type": "web",
   "main": "index.html",

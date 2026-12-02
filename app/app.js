@@ -230,6 +230,26 @@
     const addonOptions = addons.filter(addon => (addon.manifest.catalogs || []).some(catalog => catalogVisible(addon, catalog)))
       .map(addon => `<option value="${e(addonKey(addon))}">${e(addon.manifest.name || addon.transportUrl)}</option>`).join('');
     show(`<h1>Search</h1><form id="search" class="search-form"><input id="search-query" placeholder="Title" autocomplete="off"><select id="search-type" aria-label="Media type"><option value="all">Movies and series</option><option value="movie">Movies</option><option value="series">Series</option></select><select id="search-addon" aria-label="Search catalogue"><option value="all">All catalogues</option>${addonOptions}</select><button>Search</button></form><div id="result" class="cards"></div>`);
+    const recentKey = 'splay.recentSearches';
+    const readRecent = () => { try { const value = JSON.parse(localStorage.getItem(recentKey) || '[]'); return Array.isArray(value) ? value : []; } catch (_) { return []; } };
+    const input = $('#search-query');
+    const submitSearch = () => $('#search').onsubmit({ preventDefault() {} });
+    const keyButton = (label, action, quiet) => `<button type="button" class="key${quiet ? ' quiet' : ''}" data-key="${e(action)}">${e(label)}</button>`;
+    $('#search').insertAdjacentHTML('afterend', `<div id="recent" class="recent"></div><div id="osk" class="osk" role="group" aria-label="On-screen keyboard">${SplayFocus.keyboardRows.map(row => `<div class="osk-row">${row.split('').map(char => keyButton(char, char)).join('')}</div>`).join('')}<div class="osk-row osk-actions">${keyButton('Space', ' ', true)}${keyButton('⌫ Delete', 'delete', true)}${keyButton('Clear', 'clear', true)}${keyButton('Search', 'search')}</div></div>`);
+    const renderRecent = () => {
+      const box = $('#recent'), items = readRecent();
+      box.innerHTML = items.length ? '<span>Recent:</span>' + items.map(item => `<button type="button" class="chip quiet">${e(item)}</button>`).join('') : '';
+      $$('.chip', box).forEach(chip => { chip.onclick = () => { input.value = chip.textContent; submitSearch(); }; });
+    };
+    renderRecent();
+    $('#osk').onclick = event => {
+      const key = event.target.dataset && event.target.dataset.key;
+      if (key === undefined) return;
+      if (key === 'delete') input.value = input.value.slice(0, -1);
+      else if (key === 'clear') input.value = '';
+      else if (key === 'search') submitSearch();
+      else input.value += key;
+    };
     $('#search-query').value = searchState.query;
     $('#search-type').value = searchState.type;
     $('#search-addon').value = searchState.addon;
@@ -237,6 +257,8 @@
       const query = $('#search-query').value.trim();
       searchState = { query, type: $('#search-type').value, addon: $('#search-addon').value };
       if (!query) return;
+      localStorage.setItem(recentKey, JSON.stringify(SplayFocus.addRecent(readRecent(), query, 6)));
+      renderRecent();
       const searchable = addons.flatMap(addon => (addon.manifest.catalogs || [])
         .filter(catalog => catalog.type && catalog.id && catalogVisible(addon, catalog)
           && (searchState.type === 'all' || catalog.type === searchState.type)
@@ -337,6 +359,40 @@
     if (playImmediately) streams(selectedVideo, true);
   }
   function $$(selector, root = document) { return [...root.querySelectorAll(selector)]; }
+  let seekRepeat = 0, lastSeekAt = 0;
+  function seekPlayer(player, direction) {
+    if (!Number.isFinite(player.duration)) return;
+    const now = Date.now();
+    seekRepeat = now - lastSeekAt < 700 ? seekRepeat + 1 : 0;
+    lastSeekAt = now;
+    const step = SplayFocus.seekStep(seekRepeat);
+    player.currentTime = Math.max(0, Math.min(player.duration, player.currentTime + (direction === 'left' ? -step : step)));
+    const state = $('#player-state');
+    if (state) state.textContent = (direction === 'left' ? '−' : '+') + step + 's';
+    if (player.showOverlay) player.showOverlay();
+  }
+  function setupPlayerOverlay(player) {
+    const overlay = $('#player-overlay'); if (!overlay) return;
+    let timer = null;
+    const update = () => {
+      const duration = Number.isFinite(player.duration) ? player.duration : 0;
+      $('#player-time').textContent = formatTime(player.currentTime || 0);
+      $('#player-total').textContent = formatTime(duration);
+      $('#player-fill').style.width = duration ? Math.min(100, player.currentTime / duration * 100) + '%' : '0%';
+    };
+    player.showOverlay = () => {
+      update();
+      overlay.classList.add('visible');
+      clearTimeout(timer);
+      if (!player.paused) timer = setTimeout(() => overlay.classList.remove('visible'), 5000);
+    };
+    player.addEventListener('timeupdate', update);
+    player.addEventListener('pause', () => { $('#player-state').textContent = '❚❚'; player.showOverlay(); });
+    player.addEventListener('play', () => { $('#player-state').textContent = '▶'; player.showOverlay(); });
+    player.addEventListener('loadedmetadata', update);
+    player.onclick = () => { if (player.paused) player.play(); else player.pause(); };
+    player.showOverlay();
+  }
   function setupAudioTrackSelector(player) {
     const status = $('#audio-track-status'), select = $('#audio-track-select');
     let tracks;
@@ -645,11 +701,12 @@
     }
     const stream = queue[index], label = streamLabel(stream);
     addToHistory(selectedVideo, selected);
-    show(`<button class="back">← Back</button><h1>${e(selectedVideo.name || selected.name)}</h1><p id="playing">Starting ${e(label)}…</p><div class="player-layout"><div class="player-main"><video id="player" controls autoplay src="${e(stream.url)}">This stream is not supported by the TV.</video></div><details class="player-options" open><summary>Audio, subtitles & episode controls</summary><section class="subtitle-controls audio-controls"><h2>Audio language</h2><p id="audio-track-status">Checking audio tracks…</p><select id="audio-track-select" aria-label="Audio language"></select></section><section class="subtitle-controls"><h2>Subtitles</h2><p id="subtitle-status">Looking for subtitles…</p><div id="subtitle-options" class="subtitle-options"></div></section><div id="player-actions"></div></details></div>`);
+    show(`<button class="back">← Back</button><h1>${e(selectedVideo.name || selected.name)}</h1><p id="playing">Starting ${e(label)}…</p><div class="player-layout"><div class="player-main"><div class="player-stage"><video id="player" tabindex="0" autoplay src="${e(stream.url)}">This stream is not supported by the TV.</video><div id="player-overlay" class="player-overlay"><div id="player-state" class="player-state">❚❚</div><div class="player-bar"><span id="player-time">0:00</span><i class="progress"><b id="player-fill"></b></i><span id="player-total">0:00</span></div><p>OK play/pause · ◀ ▶ seek (hold to go faster) · ▼ options</p></div></div></div><details class="player-options" open><summary>Audio, subtitles & episode controls</summary><section class="subtitle-controls audio-controls"><h2>Audio language</h2><p id="audio-track-status">Checking audio tracks…</p><select id="audio-track-select" aria-label="Audio language"></select></section><section class="subtitle-controls"><h2>Subtitles</h2><p id="subtitle-status">Looking for subtitles…</p><div id="subtitle-options" class="subtitle-options"></div></section><div id="player-actions"></div></details></div>`);
     $('.back').onclick = () => streams(selectedVideo, false);
     const player = $('#player');
     let lastSaved = 0;
     setupAudioTrackSelector(player);
+    setupPlayerOverlay(player);
     player.onloadedmetadata = () => {
       if (startAt > 0 && startAt < player.duration - 15) player.currentTime = startAt;
     };
@@ -814,7 +871,7 @@
     }
     if (media && player) {
       if (media === 'play') player.play(); else if (media === 'pause') player.pause();
-      else if (media === 'forward' || media === 'rewind') { if (Number.isFinite(player.duration)) player.currentTime = Math.max(0, Math.min(player.duration, player.currentTime + (media === 'forward' ? 30 : -30))); }
+      else if (media === 'forward' || media === 'rewind') seekPlayer(player, media === 'forward' ? 'right' : 'left');
       else if (media === 'stop') { const back = $('.back', app); if (back) back.click(); }
       event.preventDefault();
       return;
@@ -832,13 +889,19 @@
       return;
     }
     const directions = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+    const playerEl = document.activeElement && document.activeElement.id === 'player' ? document.activeElement : null;
+    if (playerEl && event.key === 'Enter') { playerEl.onclick(); event.preventDefault(); return; }
+    if (playerEl && playerEl.showOverlay) playerEl.showOverlay();
     const direction = directions[event.key] || ({ 37: 'left', 38: 'up', 39: 'right', 40: 'down' })[event.keyCode];
     if (!direction) return;
     if (document.activeElement && document.activeElement.id === 'player' && (direction === 'left' || direction === 'right')) {
-      const v = document.activeElement;
-      if (Number.isFinite(v.duration)) v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + (direction === 'left' ? -10 : 10)));
+      seekPlayer(document.activeElement, direction);
       event.preventDefault();
       return;
+    }
+    if (document.activeElement && document.activeElement.id === 'player' && direction === 'down') {
+      const options = $('.player-options select, .player-options summary', app);
+      if (options) { options.focus(); event.preventDefault(); return; }
     }
     if (!app.contains(document.activeElement) && !nav.contains(document.activeElement)) {
       const first = $('button:not([disabled]),input,select', app) || $('button', nav);
