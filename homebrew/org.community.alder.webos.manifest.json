@@ -1,15 +1,15 @@
 {
   "id": "org.community.alder.webos",
-  "version": "0.2.26",
+  "version": "0.2.27",
   "type": "web",
   "title": "Splay",
   "appDescription": "Experimental Splay webOS media-server launcher.",
   "iconUri": "https://raw.githubusercontent.com/ravichahal84/splay-webos/main/app/largeIcon.png",
   "sourceUrl": "https://github.com/ravichahal84/splay-webos",
   "rootRequired": false,
-  "ipkUrl": "https://github.com/ravichahal84/splay-webos/releases/download/v0.2.26/org.community.alder.webos_0.2.26_all.ipk",
+  "ipkUrl": "https://github.com/ravichahal84/splay-webos/releases/download/v0.2.27/org.community.alder.webos_0.2.27_all.ipk",
   "ipkHash": {
-    "sha256": "902b4ea398eba9710de5c2b663601f92ceb836f5f9abca41514953af6385d43e"
+    "sha256": "3a162b3e14abedcb9f2ab8379129599287851efbd4120b657e1358c5483f6408"
   },
-  "ipkSize": 24756
+  "ipkSize": 24804
 }
