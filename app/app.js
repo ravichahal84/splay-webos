@@ -71,6 +71,7 @@
   };
   const progressBar = fraction => { const bar = document.createElement('i'); bar.className = 'progress'; const fill = document.createElement('b'); fill.style.width = Math.round(fraction * 100) + '%'; bar.append(fill); return bar; };
   const skeletons = count => Array.from({ length: count || 7 }, () => '<div class="skeleton" aria-hidden="true"></div>').join('');
+  const isWatched = id => localStorage.getItem('splay.watched:' + id) === '1';
   const saveProgress = (id, seconds) => { if (id && Number.isFinite(seconds)) localStorage.setItem(progressKey(id), String(Math.max(0, seconds))); };
   const clearNextEpisodeCountdown = () => {
     clearTimeout(nextEpisodeTimer);
@@ -479,7 +480,7 @@
       const button = document.createElement('button');
       button.type = 'button';
       button.className = episode.id === selectedVideo.id ? 'selected' : 'quiet';
-      button.textContent = label(episode);
+      button.textContent = (isWatched(episode.id) ? '✓ ' : '') + label(episode);
       button.onclick = () => { if (episode.id !== selectedVideo.id) play(episode); else $('#player-panel').classList.add('hidden'); };
       list.append(button);
     });
@@ -877,12 +878,19 @@
       localStorage.setItem(lastKey, JSON.stringify({ url: stream.url, sig: sourceSignature(stream) }));
       if (startAt > 0 && startAt < player.duration - 15) player.currentTime = startAt;
     };
-    let durationSaved = false;
+    let durationSaved = false, watchedNow = false;
     player.ontimeupdate = () => {
       if (Number.isFinite(player.duration) && player.duration > 0 && !durationSaved) { durationSaved = true; saveDuration(id, player.duration); }
-      if (player.currentTime - lastSaved >= 10) { lastSaved = player.currentTime; saveProgress(id, player.currentTime); }
+      if (Number.isFinite(player.duration) && player.duration > 0 && player.currentTime / player.duration >= 0.92 && !watchedNow) {
+        watchedNow = true;
+        localStorage.setItem('splay.watched:' + id, '1');
+        saveProgress(id, 0);
+        lastSaved = player.currentTime;
+        return;
+      }
+      if (player.currentTime - lastSaved >= 10 && !watchedNow) { lastSaved = player.currentTime; saveProgress(id, player.currentTime); }
     };
-    player.onpause = () => { if (player.currentTime > 0) saveProgress(id, player.currentTime); };
+    player.onpause = () => { if (player.currentTime > 0 && !watchedNow) saveProgress(id, player.currentTime); };
     let stuckTimer = null;
     const clearStuck = () => { clearTimeout(stuckTimer); stuckTimer = null; const state = $('#player-state'); if (state && state.dataset.buffering) { delete state.dataset.buffering; state.textContent = player.paused ? '❚❚' : '▶'; } };
     player.addEventListener('waiting', () => {
