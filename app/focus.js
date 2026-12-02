@@ -16,6 +16,14 @@
     columnIn(column, count) { return count ? clamp(column, 0, count - 1) : -1; },
     // Remote keys: colour buttons jump to views, media keys map to player actions.
     colourView(keyCode) { return ({ 403: 'search', 404: 'library', 405: 'settings', 406: 'home' })[keyCode] || null; },
+    // Seek distance grows while the key is held or tapped repeatedly.
+    seekStep(repeat) { return repeat < 3 ? 10 : repeat < 8 ? 30 : 60; },
+    addRecent(list, query, max) {
+      const value = String(query || '').trim();
+      if (!value) return list.slice(0, max || 6);
+      return [value].concat(list.filter(item => item.toLowerCase() !== value.toLowerCase())).slice(0, max || 6);
+    },
+    keyboardRows: ['abcdefghij', 'klmnopqrst', 'uvwxyz.,\'-', '1234567890'],
     mediaAction(keyCode) { return ({ 415: 'play', 19: 'pause', 413: 'stop', 417: 'forward', 412: 'rewind' })[keyCode] || null; }
   };
   if (typeof module !== 'undefined') module.exports = focus;
