@@ -63,6 +63,14 @@
     localStorage.setItem(historyKey, JSON.stringify([entry, ...readHistory().filter(value => value.id !== entry.id)].slice(0, 8)));
   };
   const readProgress = id => Number(localStorage.getItem(progressKey(id)) || 0) || 0;
+  const durationKey = id => 'splay.duration:' + String(id);
+  const saveDuration = (id, seconds) => { if (id && Number.isFinite(seconds) && seconds > 0) localStorage.setItem(durationKey(id), String(Math.round(seconds))); };
+  const progressFraction = id => {
+    const duration = Number(localStorage.getItem(durationKey(id)) || 0), position = readProgress(id);
+    return duration > 0 && position > 15 ? Math.min(1, position / duration) : 0;
+  };
+  const progressBar = fraction => { const bar = document.createElement('i'); bar.className = 'progress'; const fill = document.createElement('b'); fill.style.width = Math.round(fraction * 100) + '%'; bar.append(fill); return bar; };
+  const skeletons = count => Array.from({ length: count || 7 }, () => '<div class="skeleton" aria-hidden="true"></div>').join('');
   const saveProgress = (id, seconds) => { if (id && Number.isFinite(seconds)) localStorage.setItem(progressKey(id), String(Math.max(0, seconds))); };
   const clearNextEpisodeCountdown = () => {
     clearTimeout(nextEpisodeTimer);
@@ -120,7 +128,7 @@
   const homeSectionsMarkup = () => {
     const continuing = readHistory().filter(item => readProgress(item.episodeId || item.id) > 15);
     const favorites = readFavorites();
-    return `${favorites.length ? '<section><h2>Favorites</h2><div id="favorites" class="cards"></div></section>' : ''}${continuing.length ? '<section><h2>Continue watching</h2><div id="history" class="cards"></div></section>' : ''}<section class="discovery-row"><h2>New Bollywood movies</h2><div id="bollywood-movies" class="cards"><p>Searching your movie catalogues…</p></div></section><section class="discovery-row"><h2>New Bollywood series</h2><div id="bollywood-series" class="cards"><p>Searching your series catalogues…</p></div></section>`;
+    return `${continuing.length ? '<section><h2>Continue watching</h2><div id="history" class="cards"></div></section>' : ''}${favorites.length ? '<section><h2>Favorites</h2><div id="favorites" class="cards"></div></section>' : ''}<section class="discovery-row"><h2>New Bollywood movies</h2><div id="bollywood-movies" class="cards">${skeletons()}</div></section><section class="discovery-row"><h2>New Bollywood series</h2><div id="bollywood-series" class="cards">${skeletons()}</div></section>`;
   };
   function showHomeSections() {
     const box = $('#history');
@@ -133,7 +141,10 @@
     items.forEach(meta => {
       const card = $('#card').content.firstElementChild.cloneNode(true), poster = $('img', card);
       poster.src = image(meta, 'poster'); poster.alt = meta.name || ''; $('span', card).textContent = meta.name || meta.id;
-      card.onclick = () => details(meta, false, meta.episodeId); box.append(card);
+      card.onclick = () => details(meta, false, meta.episodeId); card.meta = meta;
+      const fraction = progressFraction(meta.episodeId || meta.id);
+      if (fraction) card.append(progressBar(fraction));
+      box.append(card);
     });
     restoreFocus();
   }
@@ -180,13 +191,20 @@
   }
   async function load() { addons = (await SplayApi.addons(auth)).filter(addon => addon.manifest); nav.classList.remove('hidden'); }
   async function home() {
-    show('<section id="hero" class="hero"><div><p class="eyebrow">SPLAY</p><h1>Loading your Stremio home…</h1></div></section><div id="rows"><p>Loading catalogues…</p></div>');
+    show(`<section id="hero" class="hero"><div><p class="eyebrow">SPLAY</p><h1>Loading your Stremio home…</h1></div></section><div id="rows"><section><h2>&nbsp;</h2><div class="cards">${skeletons()}</div></section></div>`);
     await safe(async () => {
       const result = await Promise.all(rows().map(async item => Object.assign({}, item, {
         metas: await trackedAddonRequest(item.addon, 'catalog', item.catalog.name || item.catalog.id,
           () => SplayApi.catalog(item.addon, item.catalog.type, item.catalog.id)).catch(() => [])
       })));
       const first = result.flatMap(item => item.metas)[0]; if (first) paintHero(first);
+      let heroTimer = null;
+      app.onfocusin = event => {
+        const card = event.target.closest && event.target.closest('.card');
+        if (!card || !card.meta || !$('#hero')) return;
+        clearTimeout(heroTimer);
+        heroTimer = setTimeout(() => { if (card.isConnected && card.meta !== heroItem) paintHero(card.meta); }, 450);
+      };
       const box = $('#rows'); box.innerHTML = homeSectionsMarkup() + result.map((item, index) => `<section><h2>${e(item.catalog.name || item.catalog.id)} <small>${e(item.addon.manifest.name)}</small></h2><div class="cards" id="row-${index}"></div></section>`).join('');
       showHomeSections();
       result.forEach((item, index) => cards($(`#row-${index}`), item.metas));
@@ -194,9 +212,15 @@
       loadBollywoodRow('series');
     });
   }
+  let heroItem = null, heroToken = 0;
+  const heroMetaCache = new Map();
   async function paintHero(item) {
     const hero = $('#hero'); if (!hero) return;
-    const meta = await SplayApi.meta(addons, typeFor(item), item.id).catch(() => null) || item;
+    heroItem = item;
+    const token = ++heroToken, metaId = item.seriesId || item.id;
+    if (!heroMetaCache.has(metaId)) heroMetaCache.set(metaId, await SplayApi.meta(addons, typeFor(item), metaId).catch(() => null) || item);
+    if (token !== heroToken || !hero.isConnected) return;
+    const meta = heroMetaCache.get(metaId);
     const backdrop = image(meta, 'background');
     hero.style.backgroundImage = backdrop ? `linear-gradient(90deg,rgba(7,12,20,.96),rgba(7,12,20,.25)),url("${backdrop}")` : '';
     hero.innerHTML = `<div>${meta.logo ? `<img class="title-logo" src="${e(meta.logo)}" alt="${e(meta.name)}">` : '<p class="eyebrow">SPLAY FEATURED</p>'}<h1>${e(meta.name || item.name)}</h1><p>${e([meta.year, (meta.genres || []).slice(0, 2).join(' · '), meta.imdbRating && 'IMDb ' + meta.imdbRating].filter(Boolean).join('  ·  '))}</p><p class="hero-copy">${e(meta.description || '')}</p><button id="hero-play">Play best source</button><button class="quiet" id="hero-info">More info</button></div>`;
@@ -286,7 +310,12 @@
         seasonVideos.forEach(video => {
           const button = document.createElement('button');
           button.className = 'episode' + (video.id === selectedVideo.id ? ' selected' : '');
-          button.textContent = [[video.season && 'S' + String(video.season).padStart(2, '0'), video.episode && 'E' + String(video.episode).padStart(2, '0')].filter(Boolean).join(''), video.title || video.name].filter(Boolean).join(' · ') || video.id;
+          const label = document.createElement('span');
+          if (video.thumbnail) { const thumb = document.createElement('img'); thumb.alt = ''; thumb.loading = 'lazy'; thumb.src = SplayApi.normalizeUrl(video.thumbnail); button.append(thumb); }
+          button.append(label);
+          label.textContent = [[video.season && 'S' + String(video.season).padStart(2, '0'), video.episode && 'E' + String(video.episode).padStart(2, '0')].filter(Boolean).join(''), video.title || video.name].filter(Boolean).join(' · ') || video.id;
+          const watched = progressFraction(video.id);
+          if (watched) button.append(progressBar(watched));
           button.onclick = () => {
             selectedVideo = Object.assign({}, video, { type: 'series', poster: video.thumbnail || meta.poster, background: meta.background, name: video.title || meta.name });
             $$('.episode', list).forEach(value => value.classList.remove('selected'));
@@ -624,9 +653,9 @@
     player.onloadedmetadata = () => {
       if (startAt > 0 && startAt < player.duration - 15) player.currentTime = startAt;
     };
+    let durationSaved = false;
     player.ontimeupdate = () => {
-      if (Number.isFinite(player.duration) && player.duration > 0) {
-      }
+      if (Number.isFinite(player.duration) && player.duration > 0 && !durationSaved) { durationSaved = true; saveDuration(id, player.duration); }
       if (player.currentTime - lastSaved >= 10) { lastSaved = player.currentTime; saveProgress(id, player.currentTime); }
     };
     player.onpause = () => { if (player.currentTime > 0) saveProgress(id, player.currentTime); };
