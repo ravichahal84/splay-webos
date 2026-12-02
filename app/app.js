@@ -423,6 +423,15 @@
         player.showOverlay();
       };
     });
+    const speedBox = $('#speed-buttons');
+    [0.5, 0.75, 1, 1.25, 1.5, 2].forEach(rate => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = rate + '×';
+      button.className = rate === 1 ? 'selected' : 'quiet';
+      button.onclick = () => { player.playbackRate = rate; $$('button', speedBox).forEach(item => item.className = item === button ? 'selected' : 'quiet'); };
+      speedBox.append(button);
+    });
     $('#player-fs-btn').onclick = () => { setFullscreen(player, !isFullscreen()); player.focus(); };
     player.onclick = () => { if (player.paused) player.play(); else player.pause(); };
     player.showOverlay();
@@ -817,7 +826,7 @@
     }
     const stream = queue[index], label = streamLabel(stream);
     addToHistory(selectedVideo, selected);
-    show(`<button class="back">← Back</button><h1>${e(selectedVideo.name || selected.name)}</h1><p id="playing">Starting ${e(label)}…</p><div class="player-layout"><div class="player-main"><div class="player-stage"><video id="player" tabindex="0" autoplay src="${e(stream.url)}">This stream is not supported by the TV.</video><div id="player-overlay" class="player-overlay"><div id="player-state" class="player-state">❚❚</div><div class="player-bar"><span id="player-time">0:00</span><i class="progress"><b id="player-fill"></b></i><span id="player-total">0:00</span><span id="player-quality" class="quality-badge hidden"></span></div><div id="player-icons" class="player-icons"><button type="button" class="icon" data-panel="subtitles">CC<small>Subtitles</small></button><button type="button" class="icon" data-panel="audio">♪<small>Audio</small></button><button type="button" class="icon" data-panel="sources">⇆<small>Sources</small></button><button type="button" class="icon" id="player-fs-btn">⛶<small>Full screen</small></button></div><p>OK play/pause · ◀ ▶ seek · ▲ full screen · ▼ controls</p></div><div id="player-panel" class="player-panel hidden"><section data-section="audio" class="subtitle-controls audio-controls"><h2>Audio language</h2><p id="audio-track-status">Checking audio tracks…</p><select id="audio-track-select" class="hidden" aria-label="Audio language"></select><div id="audio-buttons" class="panel-buttons"></div></section><section data-section="subtitles" class="subtitle-controls"><h2>Subtitles</h2><p id="subtitle-status">Looking for subtitles…</p><div id="subtitle-options" class="subtitle-options"></div></section><section data-section="sources"><h2>Sources</h2><div id="player-actions" class="panel-buttons"></div></section></div></div></div></div>`);
+    show(`<button class="back">← Back</button><h1>${e(selectedVideo.name || selected.name)}</h1><p id="playing">Starting ${e(label)}…</p><div class="player-layout"><div class="player-main"><div class="player-stage"><video id="player" tabindex="0" autoplay src="${e(stream.url)}">This stream is not supported by the TV.</video><div id="player-overlay" class="player-overlay"><div id="player-state" class="player-state">❚❚</div><div class="player-bar"><span id="player-time">0:00</span><i class="progress"><b id="player-fill"></b></i><span id="player-total">0:00</span><span id="player-quality" class="quality-badge hidden"></span></div><div id="player-icons" class="player-icons"><button type="button" class="icon" data-panel="subtitles">CC<small>Subtitles</small></button><button type="button" class="icon" data-panel="audio">♪<small>Audio</small></button><button type="button" class="icon" data-panel="sources">⇆<small>Sources</small></button><button type="button" class="icon" data-panel="settings">⚙<small>Settings</small></button><button type="button" class="icon" id="player-fs-btn">⛶<small>Full screen</small></button></div><p>OK play/pause · ◀ ▶ seek · ▲ full screen · ▼ controls</p></div><div id="player-panel" class="player-panel hidden"><section data-section="audio" class="subtitle-controls audio-controls"><h2>Audio language</h2><p id="audio-track-status">Checking audio tracks…</p><select id="audio-track-select" class="hidden" aria-label="Audio language"></select><div id="audio-buttons" class="panel-buttons"></div></section><section data-section="subtitles" class="subtitle-controls"><h2>Subtitles</h2><p id="subtitle-status">Looking for subtitles…</p><div id="subtitle-options" class="subtitle-options"></div></section><section data-section="settings" class="hidden"><h2>Playback speed</h2><div id="speed-buttons" class="panel-buttons"></div></section><section data-section="sources"><h2>Sources</h2><div id="player-actions" class="panel-buttons"></div></section></div></div></div></div>`);
     $('.back').onclick = () => streams(selectedVideo, false);
     const player = $('#player');
     let lastSaved = 0;
