@@ -137,15 +137,18 @@
     if (favoriteBox) cards(favoriteBox, readFavorites());
   }
 
+  const MAX_ROW_ITEMS = 30;
   function cards(box, items) {
-    items.forEach(meta => {
+    const fragment = document.createDocumentFragment();
+    items.slice(0, MAX_ROW_ITEMS).forEach(meta => {
       const card = $('#card').content.firstElementChild.cloneNode(true), poster = $('img', card);
-      poster.src = image(meta, 'poster'); poster.alt = meta.name || ''; $('span', card).textContent = meta.name || meta.id;
+      poster.loading = 'lazy'; poster.decoding = 'async'; poster.src = image(meta, 'poster'); poster.alt = meta.name || ''; $('span', card).textContent = meta.name || meta.id;
       card.onclick = () => details(meta, false, meta.episodeId); card.meta = meta;
       const fraction = progressFraction(meta.episodeId || meta.id);
       if (fraction) card.append(progressBar(fraction));
-      box.append(card);
+      fragment.append(card);
     });
+    box.append(fragment);
     restoreFocus();
   }
   function rows() {
