@@ -369,7 +369,7 @@
     const stage = stageOf(player); if (!stage) return;
     stage.classList.toggle('player-full', on);
     document.body.classList.toggle('player-fullscreen', on);
-    const hint = $('#player-fs-hint'); if (hint) hint.textContent = on ? '▲ exit full screen' : '▲ full screen';
+    const label = $('#player-fs-btn small'); if (label) label.textContent = on ? 'Exit full screen' : 'Full screen';
     if (player.showOverlay) player.showOverlay();
   };
   let seekRepeat = 0, lastSeekAt = 0;
@@ -397,12 +397,29 @@
       update();
       overlay.classList.add('visible');
       clearTimeout(timer);
-      if (!player.paused) timer = setTimeout(() => overlay.classList.remove('visible'), 5000);
+      const panel = $('#player-panel');
+      if (!player.paused && !overlay.contains(document.activeElement) && !(panel && !panel.classList.contains('hidden'))) timer = setTimeout(() => overlay.classList.remove('visible'), 5000);
     };
     player.addEventListener('timeupdate', update);
     player.addEventListener('pause', () => { $('#player-state').textContent = '❚❚'; player.showOverlay(); });
     player.addEventListener('play', () => { $('#player-state').textContent = '▶'; player.showOverlay(); });
     player.addEventListener('loadedmetadata', update);
+    overlay.addEventListener('focusin', () => player.showOverlay());
+    const stage = stageOf(player), panel = $('#player-panel');
+    const closePanel = () => { panel.classList.add('hidden'); const icon = $('#player-icons .icon.active'); $$('#player-icons .icon').forEach(item => item.classList.remove('active')); if (icon) icon.focus(); player.showOverlay(); };
+    stage.closePanel = closePanel;
+    $$('#player-icons [data-panel]').forEach(button => {
+      button.onclick = () => {
+        const name = button.dataset.panel;
+        $$('[data-section]', panel).forEach(section => section.classList.toggle('hidden', section.dataset.section !== name));
+        $$('#player-icons .icon').forEach(item => item.classList.toggle('active', item === button));
+        panel.classList.remove('hidden');
+        const first = $('[data-section]:not(.hidden) button, [data-section]:not(.hidden) input', panel);
+        if (first) first.focus();
+        player.showOverlay();
+      };
+    });
+    $('#player-fs-btn').onclick = () => { setFullscreen(player, !isFullscreen()); player.focus(); };
     player.onclick = () => { if (player.paused) player.play(); else player.pause(); };
     player.showOverlay();
     setFullscreen(player, true);
@@ -459,6 +476,19 @@
         }
       }
       select.value = String(activeIndex >= 0 ? activeIndex : 0);
+      renderAudioButtons();
+    };
+    const renderAudioButtons = () => {
+      const box = $('#audio-buttons'); if (!box) return;
+      box.innerHTML = '';
+      Array.from(select.options).forEach(option => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = option.value === select.value ? 'selected' : 'quiet';
+        button.textContent = option.textContent;
+        button.onclick = () => { select.value = option.value; select.onchange(); renderAudioButtons(); };
+        box.append(button);
+      });
     };
     select.onchange = () => {
       const chosenIndex = Number(select.value);
@@ -678,13 +708,19 @@
         : 'No supported subtitles were returned by installed add-ons.';
     }
   }
+  const sourceSignature = stream => stream.infoHash || [stream.name, stream.title || stream.filename, stream.provider].filter(Boolean).join('|');
+  const rememberedSource = id => { try { return JSON.parse(localStorage.getItem('splay.lastSource:' + id) || 'null'); } catch (_) { return null; } };
+  const sourceMatches = (stream, saved) => !!saved && (stream.url === saved.url || (!!saved.sig && sourceSignature(stream) === saved.sig));
   async function streams(video, autoPlay, forceAutoPlay) {
     show(`<button class="back">← Back</button><h1>${e(autoPlay ? 'Finding best source…' : 'Choose a source')}</h1><div id="streams"></div>`);
     $('.back').onclick = () => renderDetails(false, selectedVideo.id, typeFor(selectedVideo) === 'series');
     await safe(async () => {
       const answers = await Promise.all(directAddons(typeFor(video), video.id).map(async addon => (await trackedAddonRequest(addon, 'stream', video.name || video.id,
         () => SplayApi.streams(addon, typeFor(video), video.id)).catch(() => [])).map(stream => Object.assign(stream, { provider: addon.manifest.name }))));
-      const ordered = SplayApi.rankStreams(answers.flat(), prefs());
+      let ordered = SplayApi.rankStreams(answers.flat(), prefs());
+      const saved = rememberedSource(video.id), savedIndex = ordered.findIndex(stream => sourceMatches(stream, saved));
+      if (savedIndex > 0) ordered = [ordered[savedIndex]].concat(ordered.slice(0, savedIndex), ordered.slice(savedIndex + 1));
+      const rememberedFirst = savedIndex >= 0;
       if (!ordered.length) {
         const preferredLanguages = prefs().preferredAudioLanguages || [];
         const withoutLanguageFilter = SplayApi.rankStreams(answers.flat(), Object.assign({}, prefs(), { preferredAudioLanguages: [] }));
@@ -695,7 +731,7 @@
       }
       if (autoPlay && (forceAutoPlay || prefs().autoPlay)) return playQueue(ordered, 0);
       const box = $('#streams'); box.innerHTML = '<p>Direct sources are ranked for this TV. “Best match” follows your Settings.</p>';
-      ordered.forEach((stream, index) => { const button = document.createElement('button'); button.className = 'stream'; button.innerHTML = `${index === 0 ? '<b>BEST MATCH</b> ' : ''}${e(streamLabel(stream))}<small>${e(stream.provider || '')}</small>`; button.onclick = () => playQueue(ordered, index); box.append(button); });
+      ordered.forEach((stream, index) => { const button = document.createElement('button'); button.className = 'stream'; button.innerHTML = `${index === 0 ? (rememberedFirst ? '<b>LAST WORKED</b> ' : '<b>BEST MATCH</b> ') : ''}${e(streamLabel(stream))}<small>${e(stream.provider || '')}</small>`; button.onclick = () => playQueue(ordered, index); box.append(button); });
     });
   }
   function playQueue(queue, index, startAt) {
@@ -715,14 +751,17 @@
     }
     const stream = queue[index], label = streamLabel(stream);
     addToHistory(selectedVideo, selected);
-    show(`<button class="back">← Back</button><h1>${e(selectedVideo.name || selected.name)}</h1><p id="playing">Starting ${e(label)}…</p><div class="player-layout"><div class="player-main"><div class="player-stage"><video id="player" tabindex="0" autoplay src="${e(stream.url)}">This stream is not supported by the TV.</video><div id="player-overlay" class="player-overlay"><div id="player-state" class="player-state">❚❚</div><div class="player-bar"><span id="player-time">0:00</span><i class="progress"><b id="player-fill"></b></i><span id="player-total">0:00</span></div><p>OK play/pause · ◀ ▶ seek (hold to go faster) · <span id="player-fs-hint">▲ exit full screen</span> · ▼ options</p></div></div></div><details class="player-options" open><summary>Audio, subtitles & episode controls</summary><section class="subtitle-controls audio-controls"><h2>Audio language</h2><p id="audio-track-status">Checking audio tracks…</p><select id="audio-track-select" aria-label="Audio language"></select></section><section class="subtitle-controls"><h2>Subtitles</h2><p id="subtitle-status">Looking for subtitles…</p><div id="subtitle-options" class="subtitle-options"></div></section><div id="player-actions"></div></details></div>`);
+    show(`<button class="back">← Back</button><h1>${e(selectedVideo.name || selected.name)}</h1><p id="playing">Starting ${e(label)}…</p><div class="player-layout"><div class="player-main"><div class="player-stage"><video id="player" tabindex="0" autoplay src="${e(stream.url)}">This stream is not supported by the TV.</video><div id="player-overlay" class="player-overlay"><div id="player-state" class="player-state">❚❚</div><div class="player-bar"><span id="player-time">0:00</span><i class="progress"><b id="player-fill"></b></i><span id="player-total">0:00</span></div><div id="player-icons" class="player-icons"><button type="button" class="icon" data-panel="subtitles">CC<small>Subtitles</small></button><button type="button" class="icon" data-panel="audio">♪<small>Audio</small></button><button type="button" class="icon" data-panel="sources">⇆<small>Sources</small></button><button type="button" class="icon" id="player-fs-btn">⛶<small>Full screen</small></button></div><p>OK play/pause · ◀ ▶ seek · ▲ full screen · ▼ controls</p></div><div id="player-panel" class="player-panel hidden"><section data-section="audio" class="subtitle-controls audio-controls"><h2>Audio language</h2><p id="audio-track-status">Checking audio tracks…</p><select id="audio-track-select" class="hidden" aria-label="Audio language"></select><div id="audio-buttons" class="panel-buttons"></div></section><section data-section="subtitles" class="subtitle-controls"><h2>Subtitles</h2><p id="subtitle-status">Looking for subtitles…</p><div id="subtitle-options" class="subtitle-options"></div></section><section data-section="sources"><h2>Sources</h2><div id="player-actions" class="panel-buttons"></div></section></div></div></div></div>`);
     $('.back').onclick = () => streams(selectedVideo, false);
     const player = $('#player');
     let lastSaved = 0;
     setupAudioTrackSelector(player);
     setupPlayerOverlay(player);
     const hasNext = index + 1 < queue.length;
+    const lastKey = 'splay.lastSource:' + id;
+    const forgetIfRemembered = () => { if (rememberedSource(id) && sourceMatches(stream, rememberedSource(id))) localStorage.removeItem(lastKey); };
     const skipSource = reason => {
+      forgetIfRemembered();
       $('#playing').textContent = reason;
       playQueue(queue, index + 1, 0);
     };
@@ -735,6 +774,7 @@
         skipSource('Source is under 5 minutes (likely removed or a placeholder). Trying the next one…');
         return;
       }
+      localStorage.setItem(lastKey, JSON.stringify({ url: stream.url, sig: sourceSignature(stream) }));
       if (startAt > 0 && startAt < player.duration - 15) player.currentTime = startAt;
     };
     let durationSaved = false;
@@ -751,6 +791,7 @@
       else $('#playing').textContent = 'Playback finished.';
     };
     player.onerror = () => {
+      forgetIfRemembered();
       const position = player.currentTime || startAt;
       if (position > 0) saveProgress(id, position);
       if (index + 1 < queue.length) {
@@ -905,7 +946,9 @@
     }
     if (event.keyCode === 461 || event.key === 'Escape' || (event.key === 'Backspace' && !document.activeElement.matches('input,textarea'))) {
       const back = $('.back', app) || $('#back', app) || $('#cancel-next', app);
-      if (isFullscreen()) setFullscreen($('#player'), false);
+      const stage = $('.player-stage', app), panelOpen = stage && stage.closePanel && !$('#player-panel').classList.contains('hidden');
+      if (panelOpen) stage.closePanel();
+      else if (isFullscreen()) setFullscreen($('#player'), false);
       else if (back) back.click();
       else if (auth) {
         const firstNav = $('button', nav);
@@ -933,9 +976,8 @@
       return;
     }
     if (document.activeElement && document.activeElement.id === 'player' && direction === 'down') {
-      if (isFullscreen()) setFullscreen(document.activeElement, false);
-      const options = $('.player-options select, .player-options summary', app);
-      if (options) { options.focus(); event.preventDefault(); return; }
+      const icon = $('#player-icons .icon', app);
+      if (icon) { icon.focus(); event.preventDefault(); return; }
     }
     if (!app.contains(document.activeElement) && !nav.contains(document.activeElement)) {
       const first = $('button:not([disabled]),input,select', app) || $('button', nav);
